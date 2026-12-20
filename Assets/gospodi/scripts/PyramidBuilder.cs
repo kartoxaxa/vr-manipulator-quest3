@@ -754,7 +754,7 @@ public class PyramidBuilder : MonoBehaviour
 
         Vector3 start = targetPoint.position;
         float distance = Vector3.Distance(start, position);
-        float duration = Mathf.Max(0.15f, distance / Mathf.Max(moveSpeed, 0.01f));
+        float duration = Mathf.Max(0.12f, distance / Mathf.Max(moveSpeed, 0.01f));
         float t = 0f;
 
         while (t < duration)
@@ -767,19 +767,49 @@ public class PyramidBuilder : MonoBehaviour
 
         targetPoint.position = position;
 
+        if (targetEnd == null) yield break;
+
+        // Транзитные точки не должны "зависать": если рука близко или перестала
+        // продвигаться (упёрлась в ограничение/лимиты), едем дальше.
+        float reachTolerance = requireReach ? grabTolerance : Mathf.Max(grabTolerance, 0.05f);
+        float maxWait = requireReach ? timeout : Mathf.Min(timeout, 1.2f);
+        float stallWindow = requireReach ? 1.0f : 0.6f;
+        float minProgress = 0.003f;
+
         float waited = 0f;
-        while (targetEnd != null && waited < timeout)
+        float stallTimer = 0f;
+        float bestError = Vector3.Distance(targetEnd.position, position);
+
+        while (waited < maxWait)
         {
-            if (Vector3.Distance(targetEnd.position, position) <= 0.02f) break;
+            float error = Vector3.Distance(targetEnd.position, position);
+            if (error <= reachTolerance) yield break;
+
+            if (bestError - error > minProgress)
+            {
+                bestError = error;
+                stallTimer = 0f;
+            }
+            else
+            {
+                stallTimer += Time.deltaTime;
+                if (stallTimer >= stallWindow)
+                {
+                    if (requireReach)
+                        Debug.LogWarning($"[Pyramid] Рука не продвигается к точке (ошибка {error:F3} м), продолжаю по текущему состоянию.");
+                    yield break;
+                }
+            }
+
             waited += Time.deltaTime;
             yield return null;
         }
 
-        if (requireReach && targetEnd != null)
+        if (requireReach)
         {
             float error = Vector3.Distance(targetEnd.position, position);
             if (error > grabTolerance)
-                Debug.LogWarning($"[Pyramid] Конец руки не дошёл до цели: {error:F3} м.");
+                Debug.LogWarning($"[Pyramid] Конец руки не дошёл до точки захвата: {error:F3} м (таймаут {maxWait:F1} с).");
         }
     }
 
